@@ -1,0 +1,63 @@
+{
+  "remoteName": "gdrive",
+  "rclonePath": "",
+  "rcloneConfigPath": "",
+  "mode": "sync",
+  "idleMinutes": 5,
+  "pollSeconds": 30,
+  "minMinutesBetweenSyncs": 30,
+  "stopOnActivity": true,
+  "stopOutsideWindow": true,
+  "schedule": {
+    "Monday": [
+      { "start": "15:30", "end": "07:00" }
+    ],
+    "Tuesday": [
+      { "start": "15:30", "end": "18:00" },
+      { "start": "21:00", "end": "07:00" }
+    ],
+    "Wednesday": [
+      { "start": "15:30", "end": "07:00" }
+    ],
+    "Thursday": [
+      { "start": "15:30", "end": "18:00" },
+      { "start": "21:00", "end": "07:00" }
+    ],
+    "Friday": [
+      { "start": "15:30", "end": "18:00" },
+      { "start": "21:00", "end": "07:00" }
+    ],
+    "Saturday": [
+      { "start": "15:30", "end": "07:00" }
+    ],
+    "Sunday": [
+      { "start": "15:30", "end": "07:00" }
+    ]
+  },
+  "folders": [
+    {
+      "local": "C:\\Users\\YourUser\\Documents",
+      "remote": "Backups/Documents",
+      "enabled": false,
+      "extraArgs": []
+    }
+  ],
+  "rcloneFlags": [
+    "--fast-list",
+    "--transfers=4",
+    "--checkers=8",
+    "--drive-chunk-size=64M",
+    "--log-level=INFO"
+  ],
+  "autoUpdate": {
+    "enabled": true,
+    "updateScript": true,
+    "updateRclone": true,
+    "checkIntervalHours": 24,
+    "repo": "arfoulidis/kea-rclone-script",
+    "branch": "main"
+  },
+  "logging": {
+    "maxLogDays": 14
+  }
+}

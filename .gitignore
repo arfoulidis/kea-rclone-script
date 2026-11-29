@@ -1,0 +1,11 @@
+# User-specific configuration and secrets (never commit)
+config.json
+rclone.conf
+*.conf
+
+# Runtime artifacts, bundled binary, and logs
+bin/
+logs/
+state/
+*.log
+*.tmp
