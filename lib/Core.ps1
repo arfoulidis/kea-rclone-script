@@ -419,6 +419,28 @@ function Get-RcloneDownloadArch {
     }
 }
 
+function Get-RcloneReleaseMetadata {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Version,
+
+        [Parameter(Mandatory = $true)]
+        [string]$Arch
+    )
+
+    if ($Version -notmatch '^v\d+(?:\.\d+)+$') {
+        throw "Unexpected rclone version: $Version"
+    }
+
+    $zipName = "rclone-$Version-windows-$Arch.zip"
+    $releaseBaseUrl = "https://downloads.rclone.org/$Version/"
+    return [pscustomobject]@{
+        ZipName = $zipName
+        ZipUrl  = "$releaseBaseUrl$zipName"
+        SumsUrl = "${releaseBaseUrl}SHA256SUMS"
+    }
+}
+
 function Install-RcloneBinary {
     param(
         [Parameter(Mandatory = $true)]
@@ -430,9 +452,19 @@ function Install-RcloneBinary {
     Initialize-Tls12
 
     $arch = Get-RcloneDownloadArch
-    $zipName = "rclone-current-windows-$arch.zip"
-    $zipUrl = "https://downloads.rclone.org/$zipName"
-    $sumsUrl = 'https://downloads.rclone.org/SHA256SUMS'
+    $versionUrl = 'https://downloads.rclone.org/version.txt'
+
+    Write-AppLog -RootDir $RootDir -Level 'INFO' -Message "Checking latest rclone version from $versionUrl..." -Console:$Console
+    $versionResponse = Invoke-WebRequest -Uri $versionUrl -UseBasicParsing
+    $versionText = ([string]$versionResponse.Content).Trim()
+    if ($versionText -notmatch '^rclone\s+(v\d+(?:\.\d+)+)$') {
+        throw "Could not parse an rclone version from $versionUrl."
+    }
+
+    $version = $Matches[1]
+    $release = Get-RcloneReleaseMetadata -Version $version -Arch $arch
+    $zipName = $release.ZipName
+    $sumsUrl = $release.SumsUrl
 
     $binDir = Join-Path $RootDir 'bin'
     if (-not (Test-Path -LiteralPath $binDir)) {
@@ -444,8 +476,8 @@ function Install-RcloneBinary {
 
     try {
         $zipPath = Join-Path $tempDir $zipName
-        Write-AppLog -RootDir $RootDir -Level 'INFO' -Message "Downloading $zipUrl..." -Console:$Console
-        Invoke-WebRequest -Uri $zipUrl -OutFile $zipPath -UseBasicParsing
+        Write-AppLog -RootDir $RootDir -Level 'INFO' -Message "Downloading $($release.ZipUrl)..." -Console:$Console
+        Invoke-WebRequest -Uri $release.ZipUrl -OutFile $zipPath -UseBasicParsing
 
         Write-AppLog -RootDir $RootDir -Level 'INFO' -Message 'Verifying rclone SHA256 checksum...' -Console:$Console
         $sumsResp = Invoke-WebRequest -Uri $sumsUrl -UseBasicParsing

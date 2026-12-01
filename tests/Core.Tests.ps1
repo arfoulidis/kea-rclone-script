@@ -122,6 +122,22 @@ Assert-Equal '"C:\My Folder\\"' (Format-ProcessArgument -Argument 'C:\My Folder\
 $idle = Get-UserIdleTime
 Assert-Equal $true ($null -ne $idle -and $idle.TotalMilliseconds -ge 0) 'Get-UserIdleTime returns valid TimeSpan'
 
+# 7. Resolve rclone release archive and checksum URLs from the published version
+$release = Get-RcloneReleaseMetadata `
+    -Version 'v1.76.0' `
+    -Arch 'amd64'
+Assert-Equal 'rclone-v1.76.0-windows-amd64.zip' $release.ZipName 'Rclone release archive uses versioned filename'
+Assert-Equal 'https://downloads.rclone.org/v1.76.0/rclone-v1.76.0-windows-amd64.zip' $release.ZipUrl 'Rclone archive URL uses version directory'
+Assert-Equal 'https://downloads.rclone.org/v1.76.0/SHA256SUMS' $release.SumsUrl 'Rclone checksum URL uses version directory'
+
+$invalidVersionRejected = $false
+try {
+    Get-RcloneReleaseMetadata -Version 'latest' -Arch 'amd64' | Out-Null
+} catch {
+    $invalidVersionRejected = $true
+}
+Assert-Equal $true $invalidVersionRejected 'Rclone release version must be versioned'
+
 Write-Host "Tests completed: $script:Passed passed, $script:Failed failed."
 if ($script:Failed -gt 0) {
     exit 1

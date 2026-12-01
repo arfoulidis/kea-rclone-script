@@ -18,25 +18,23 @@ A lightweight Windows background watcher that automatically syncs a configurable
 
 ## Quick Start
 
-1. **Clone the repository**
+1. **Clone into a permanent folder and run the installer**
    ```powershell
+   New-Item -ItemType Directory -Path "$env:USERPROFILE\Apps" -Force | Out-Null
+   Set-Location "$env:USERPROFILE\Apps"
    git clone https://github.com/arfoulidis/kea-rclone-script.git
-   cd kea-rclone-script
-   ```
-
-2. **Run the installer**
-   ```powershell
+   Set-Location .\kea-rclone-script
    powershell -ExecutionPolicy Bypass -File .\install.ps1
    ```
-   This downloads `rclone.exe` into `.\bin\rclone.exe`, creates `config.json` from `config.example.json`, and registers the `KeaRcloneSync` Windows logon task.
+   This installs into a user-writable folder outside OneDrive-synced locations, downloads `rclone.exe` into `.\bin\rclone.exe`, creates `config.json` from `config.example.json`, and registers the `KeaRcloneSync` Windows logon task pointing to this directory.
 
-3. **Configure Google Drive in `rclone`**
+2. **Configure Google Drive in `rclone`**
    ```powershell
    .\bin\rclone.exe config
    ```
    Create a new remote named `gdrive` (or match `remoteName` in `config.json`) with storage type `drive` (Google Drive) and complete the OAuth browser login.
 
-4. **Configure your folders**
+3. **Configure your folders**
    Edit `config.json`, list your local/remote folder pairs, and set `"enabled": true` on each folder you want synced:
    ```json
    "folders": [
@@ -51,7 +49,7 @@ A lightweight Windows background watcher that automatically syncs a configurable
 
    > **Note on `mode`**: The default mode is `"sync"`, which makes the Google Drive destination match the local folder (including deletions). Set `"mode": "copy"` if you only want to upload new/changed files without deleting anything on Google Drive.
 
-5. **Start the background task**
+4. **Start the background task**
    ```powershell
    Start-ScheduledTask -TaskName 'KeaRcloneSync'
    ```
