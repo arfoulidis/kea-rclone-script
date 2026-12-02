@@ -2,7 +2,9 @@
 param(
     [string]$TaskName = 'KeaRcloneSync',
     [switch]$SkipRcloneDownload,
-    [switch]$StartNow
+    [switch]$StartNow,
+    [switch]$NoGui,
+    [switch]$NoShortcuts
 )
 
 Set-StrictMode -Version Latest
@@ -19,7 +21,6 @@ $examplePath = Join-Path $RootDir 'config.example.json'
 if (-not (Test-Path -LiteralPath $configPath)) {
     Copy-Item -LiteralPath $examplePath -Destination $configPath
     Write-Host "Created config.json from config.example.json."
-    Write-Host "IMPORTANT: Edit $configPath to add your folders and set enabled=true."
 } else {
     Write-Host "Existing config.json preserved."
 }
@@ -62,15 +63,53 @@ Register-ScheduledTask `
 
 Write-Host "Registered Scheduled Task '$TaskName' (starts silently at Windows logon)."
 
-if ($StartNow) {
+# 4. Create Start Menu and Desktop shortcuts for managing backup folders
+if (-not $NoShortcuts) {
+    $createdShortcuts = Install-FolderManagerShortcuts -RootDir $RootDir
+    foreach ($lnk in $createdShortcuts) {
+        Write-Host "Created shortcut: $lnk"
+    }
+}
+
+# 5. Open folder picker popup and start background watcher when user confirms
+$shouldStartTask = [bool]$StartNow
+$managerScript = Join-Path $RootDir 'manage-folders.ps1'
+if (-not $NoGui -and (Test-Path -LiteralPath $managerScript)) {
+    Write-Host "Opening folder manager..."
+    $guiArgs = @(
+        '-STA',
+        '-NoProfile',
+        '-WindowStyle', 'Hidden',
+        '-ExecutionPolicy', 'Bypass',
+        '-File', $managerScript,
+        '-ConfigPath', $configPath,
+        '-FromInstaller'
+    )
+    $guiProc = Start-Process -FilePath 'powershell.exe' -ArgumentList $guiArgs -Wait -PassThru
+    if ($guiProc.ExitCode -eq 0) {
+        $shouldStartTask = $true
+    } else {
+        Write-Host "Folder setup cancelled. You can configure folders anytime using the 'Kea Rclone Sync - Manage Folders' shortcut."
+    }
+}
+
+if ($shouldStartTask) {
     Start-ScheduledTask -TaskName $TaskName
-    Write-Host "Started '$TaskName' now."
+    Write-Host "Started '$TaskName' background sync watcher."
 } else {
     Write-Host ""
     Write-Host "Next steps:"
     Write-Host "  1. Configure Google Drive remote (if not already done):"
     Write-Host "       .\bin\rclone.exe config"
-    Write-Host "  2. Edit .\config.json with your remote name and folders (set enabled: true)."
+    Write-Host "  2. Configure folders via the Desktop/Start Menu shortcut or .\manage-folders.ps1"
     Write-Host "  3. Start watcher now or reboot:"
     Write-Host "       Start-ScheduledTask -TaskName '$TaskName'"
+}
+
+$cfgAfter = Get-AppConfig -ConfigPath $configPath
+$resolvedRclone = Resolve-RclonePath -RootDir $RootDir -ConfiguredPath $cfgAfter.rclonePath
+if (-not (Test-RcloneRemoteConfigured -RcloneExe $resolvedRclone -RemoteName $cfgAfter.remoteName -RcloneConfigPath $cfgAfter.rcloneConfigPath)) {
+    Write-Host ""
+    Write-Host "Reminder: Google Drive remote '$($cfgAfter.remoteName):' is not configured yet." -ForegroundColor Yellow
+    Write-Host "Run .\bin\rclone.exe config (or click 'Configure Remote...' in the folder manager) to connect Google Drive." -ForegroundColor Yellow
 }

@@ -138,6 +138,70 @@ try {
 }
 Assert-Equal $true $invalidVersionRejected 'Rclone release version must be versioned'
 
+# 8. Default remote path generation (Backups/<User>/<FolderName>)
+Assert-Equal 'Backups/Aris/Documents' (Get-DefaultRemoteFolderPath -LocalPath 'C:\Users\User\Documents' -UserName 'Aris') 'Default remote path for normal folder'
+Assert-Equal 'Backups/Aris/Uploaded' (Get-DefaultRemoteFolderPath -LocalPath 'C:\Users\User\Desktop\Uploaded\' -UserName 'Aris') 'Default remote path trims trailing backslash'
+Assert-Equal 'Backups/Aris/Drive-D' (Get-DefaultRemoteFolderPath -LocalPath 'D:\' -UserName 'Aris') 'Default remote path handles drive root'
+
+# 9. Placeholder folder detection
+Assert-Equal $true (Test-IsPlaceholderFolder -Folder $cfg.folders[0]) 'Template placeholder detected'
+Assert-Equal $false (Test-IsPlaceholderFolder -Folder ([PSCustomObject]@{ local = 'C:\Users\User\Desktop\Uploaded'; remote = 'Backups/User/Uploaded'; enabled = $true })) 'Real folder not treated as placeholder'
+Assert-Equal $false (Test-IsPlaceholderFolder -Folder ([PSCustomObject]@{ local = 'C:\Users\YourUser\Documents'; remote = 'Backups/Documents'; enabled = $true })) 'Enabled template path not treated as placeholder'
+
+# 10. Save-AppConfigFolders preserves settings and handles 0, 1, and 2 folders
+$tempTestDir = Join-Path ([System.IO.Path]::GetTempPath()) ("kea-rclone-test-" + [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $tempTestDir -Force | Out-Null
+try {
+    $tmpConfig = Join-Path $tempTestDir 'config.json'
+    Copy-Item -LiteralPath (Join-Path $RootDir 'config.example.json') -Destination $tmpConfig
+
+    # 1 folder
+    Save-AppConfigFolders -ConfigPath $tmpConfig -Folders @(
+        [PSCustomObject]@{ local = 'C:\Data\One'; remote = '/Backups/Aris/One'; enabled = $true; extraArgs = @('--exclude', '*.tmp') }
+    )
+    $loaded1 = Get-AppConfig -ConfigPath $tmpConfig
+    Assert-Equal 1 $loaded1.folders.Count 'Save 1 folder preserves count'
+    Assert-Equal 'C:\Data\One' $loaded1.folders[0].local 'Save 1 folder local path'
+    Assert-Equal 'Backups/Aris/One' $loaded1.folders[0].remote 'Save 1 folder trims leading slash'
+    Assert-Equal $true $loaded1.folders[0].enabled 'Save 1 folder enabled flag'
+    Assert-Equal 2 @($loaded1.folders[0].extraArgs).Count 'Save 1 folder preserves extraArgs'
+    Assert-Equal 5 $loaded1.idleMinutes 'Save 1 folder preserves idleMinutes'
+    Assert-Equal $true (Test-InScheduleWindow -Schedule $loaded1.schedule -Now ([DateTime]::ParseExact('2026-11-23 19:00', 'yyyy-MM-dd HH:mm', [System.Globalization.CultureInfo]::InvariantCulture))) 'Save 1 folder preserves schedule'
+
+    # 0 folders
+    Save-AppConfigFolders -ConfigPath $tmpConfig -Folders @()
+    $loaded0 = Get-AppConfig -ConfigPath $tmpConfig
+    Assert-Equal 0 $loaded0.folders.Count 'Save 0 folders preserves empty array'
+
+    # 2 folders
+    Save-AppConfigFolders -ConfigPath $tmpConfig -Folders @(
+        [PSCustomObject]@{ local = 'C:\Data\A'; remote = 'Backups/Aris/A'; enabled = $true; extraArgs = @() },
+        [PSCustomObject]@{ local = 'C:\Data\B'; remote = 'Backups/Aris/B'; enabled = $false; extraArgs = @() }
+    )
+    $loaded2 = Get-AppConfig -ConfigPath $tmpConfig
+    Assert-Equal 2 $loaded2.folders.Count 'Save 2 folders preserves count'
+    Assert-Equal $false $loaded2.folders[1].enabled 'Save 2 folders preserves second enabled flag'
+
+    # 11. Shortcut creation and cleanup in temp dirs
+    $fakeStartMenu = Join-Path $tempTestDir 'StartMenu'
+    $fakeDesktop = Join-Path $tempTestDir 'Desktop'
+    $createdLinks = Install-FolderManagerShortcuts -RootDir $RootDir -StartMenuDir $fakeStartMenu -DesktopDir $fakeDesktop
+    Assert-Equal 2 $createdLinks.Count 'Creates Start Menu and Desktop shortcuts'
+    Assert-Equal $true (Test-Path -LiteralPath $createdLinks[0]) 'Start Menu shortcut exists'
+    Assert-Equal $true (Test-Path -LiteralPath $createdLinks[1]) 'Desktop shortcut exists'
+
+    $removedLinks = Remove-FolderManagerShortcuts -StartMenuDir $fakeStartMenu -DesktopDir $fakeDesktop
+    Assert-Equal 2 $removedLinks.Count 'Removes both shortcuts'
+    Assert-Equal $false (Test-Path -LiteralPath $createdLinks[0]) 'Start Menu shortcut removed'
+    Assert-Equal $false (Test-Path -LiteralPath $createdLinks[1]) 'Desktop shortcut removed'
+} finally {
+    Remove-Item -LiteralPath $tempTestDir -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+# 12. Auto-update managed file list includes folder manager
+Assert-Equal $true ($script:ManagedUpdateFiles -contains 'manage-folders.ps1') 'ManagedUpdateFiles includes manage-folders.ps1'
+Assert-Equal $true ($script:ManagedUpdateFiles -contains 'manage-folders.vbs') 'ManagedUpdateFiles includes manage-folders.vbs'
+
 Write-Host "Tests completed: $script:Passed passed, $script:Failed failed."
 if ($script:Failed -gt 0) {
     exit 1

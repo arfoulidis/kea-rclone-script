@@ -6,6 +6,9 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+$RootDir = $PSScriptRoot
+. (Join-Path $RootDir 'lib\Core.ps1')
+
 # Stop running Scheduled Task if present
 $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
 if ($task) {
@@ -27,6 +30,11 @@ foreach ($proc in $watchers) {
         Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
         Write-Host "Stopped watcher process (PID: $($proc.ProcessId))."
     } catch {}
+}
+
+$removedShortcuts = Remove-FolderManagerShortcuts
+foreach ($lnk in $removedShortcuts) {
+    Write-Host "Removed shortcut: $lnk"
 }
 
 Write-Host "Uninstall complete. Local config.json, logs, and bin/ were kept."

@@ -6,6 +6,8 @@ $script:ManagedUpdateFiles = @(
     'install.ps1',
     'uninstall.ps1',
     'run-hidden.vbs',
+    'manage-folders.ps1',
+    'manage-folders.vbs',
     'config.example.json'
 )
 
@@ -315,6 +317,233 @@ function Get-AppConfig {
             maxLogDays = [int](Get-ConfigValue -Object $loggingRaw -PropertyName 'maxLogDays' -Default 14)
         }
     }
+}
+
+function Get-DefaultRemoteFolderPath {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$LocalPath,
+
+        [string]$UserName = $env:USERNAME
+    )
+
+    $safeUser = if ([string]::IsNullOrWhiteSpace($UserName)) { 'User' } else { $UserName.Trim() }
+    $safeUser = [regex]::Replace($safeUser, '[\\/:*?"<>|]+', '_').Trim('_')
+    if ([string]::IsNullOrWhiteSpace($safeUser)) {
+        $safeUser = 'User'
+    }
+
+    $trimmed = $LocalPath.Trim().TrimEnd('\', '/')
+    if ($trimmed -match '^([A-Za-z]):$') {
+        $leaf = "Drive-$($Matches[1].ToUpperInvariant())"
+    } else {
+        $leaf = Split-Path -Path $trimmed -Leaf
+        if ([string]::IsNullOrWhiteSpace($leaf)) {
+            $leaf = 'Folder'
+        }
+    }
+
+    $safeLeaf = [regex]::Replace($leaf.Trim(), '[\\/:*?"<>|]+', '_').Trim('_')
+    if ([string]::IsNullOrWhiteSpace($safeLeaf)) {
+        $safeLeaf = 'Folder'
+    }
+
+    return "Backups/$safeUser/$safeLeaf"
+}
+
+function Test-IsPlaceholderFolder {
+    param(
+        $Folder
+    )
+
+    if ($null -eq $Folder) {
+        return $false
+    }
+
+    $local = ([string](Get-ConfigValue -Object $Folder -PropertyName 'local' -Default '')).Trim()
+    $remote = ([string](Get-ConfigValue -Object $Folder -PropertyName 'remote' -Default '')).Trim().Trim('/')
+    $enabled = [bool](Get-ConfigValue -Object $Folder -PropertyName 'enabled' -Default $true)
+
+    return (-not $enabled) -and
+        ($local -ieq 'C:\Users\YourUser\Documents') -and
+        ($remote -ieq 'Backups/Documents')
+}
+
+function Save-AppConfigFolders {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$ConfigPath,
+
+        [AllowEmptyCollection()]
+        [object[]]$Folders = @()
+    )
+
+    if (-not (Test-Path -LiteralPath $ConfigPath)) {
+        throw "Configuration file not found: $ConfigPath"
+    }
+
+    $raw = Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
+
+    $normalized = New-Object System.Collections.Generic.List[object]
+    foreach ($folder in @($Folders)) {
+        if ($null -eq $folder) {
+            continue
+        }
+
+        $localVal = ([string](Get-ConfigValue -Object $folder -PropertyName 'local' -Default '')).Trim()
+        $remoteVal = ([string](Get-ConfigValue -Object $folder -PropertyName 'remote' -Default '')).Trim().TrimStart('/')
+        $enabledVal = [bool](Get-ConfigValue -Object $folder -PropertyName 'enabled' -Default $true)
+        $extraRaw = Get-ConfigValue -Object $folder -PropertyName 'extraArgs' -Default @()
+        $extraList = @()
+        foreach ($arg in @($extraRaw)) {
+            if (-not [string]::IsNullOrWhiteSpace([string]$arg)) {
+                $extraList += [string]$arg
+            }
+        }
+
+        $normalized.Add([ordered]@{
+            local     = $localVal
+            remote    = $remoteVal
+            enabled   = $enabledVal
+            extraArgs = [object[]]$extraList
+        })
+    }
+
+    $foldersArray = [object[]]$normalized.ToArray()
+    if ($null -ne $raw.PSObject.Properties['folders']) {
+        $raw.folders = $foldersArray
+    } else {
+        $raw | Add-Member -NotePropertyName 'folders' -NotePropertyValue $foldersArray
+    }
+
+    $json = ($raw | ConvertTo-Json -Depth 10) + [Environment]::NewLine
+    $tmpPath = "$ConfigPath.tmp"
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($tmpPath, $json, $utf8NoBom)
+    Move-Item -LiteralPath $tmpPath -Destination $ConfigPath -Force
+}
+
+function Test-RcloneRemoteConfigured {
+    param(
+        [string]$RcloneExe,
+
+        [Parameter(Mandatory = $true)]
+        [string]$RemoteName,
+
+        [string]$RcloneConfigPath = ''
+    )
+
+    if ([string]::IsNullOrWhiteSpace($RcloneExe) -or -not (Test-Path -LiteralPath $RcloneExe)) {
+        return $false
+    }
+
+    $target = $RemoteName.Trim().TrimEnd(':')
+    if ([string]::IsNullOrWhiteSpace($target)) {
+        return $false
+    }
+
+    $args = @('listremotes')
+    if (-not [string]::IsNullOrWhiteSpace($RcloneConfigPath)) {
+        $args += @('--config', $RcloneConfigPath)
+    }
+
+    try {
+        $output = & $RcloneExe @args 2>$null
+        if ($LASTEXITCODE -ne 0) {
+            return $false
+        }
+        foreach ($line in @($output)) {
+            if (([string]$line).Trim() -ieq "${target}:") {
+                return $true
+            }
+        }
+    } catch {
+        return $false
+    }
+
+    return $false
+}
+
+function Get-FolderManagerShortcutPaths {
+    param(
+        [string]$ShortcutName = 'Kea Rclone Sync - Manage Folders',
+        [string]$StartMenuDir = '',
+        [string]$DesktopDir = ''
+    )
+
+    if ([string]::IsNullOrWhiteSpace($StartMenuDir)) {
+        $StartMenuDir = [Environment]::GetFolderPath('Programs')
+    }
+    if ([string]::IsNullOrWhiteSpace($DesktopDir)) {
+        $DesktopDir = [Environment]::GetFolderPath('Desktop')
+    }
+
+    return [PSCustomObject]@{
+        StartMenu = Join-Path $StartMenuDir ("$ShortcutName.lnk")
+        Desktop   = Join-Path $DesktopDir ("$ShortcutName.lnk")
+    }
+}
+
+function Install-FolderManagerShortcuts {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$RootDir,
+
+        [string]$ShortcutName = 'Kea Rclone Sync - Manage Folders',
+        [string]$StartMenuDir = '',
+        [string]$DesktopDir = ''
+    )
+
+    $launcherPath = Join-Path $RootDir 'manage-folders.vbs'
+    if (-not (Test-Path -LiteralPath $launcherPath)) {
+        throw "Missing folder manager launcher: $launcherPath"
+    }
+
+    $paths = Get-FolderManagerShortcutPaths -ShortcutName $ShortcutName -StartMenuDir $StartMenuDir -DesktopDir $DesktopDir
+    $wsh = New-Object -ComObject WScript.Shell
+    $created = @()
+
+    try {
+        foreach ($lnkPath in @($paths.StartMenu, $paths.Desktop)) {
+            $parentDir = Split-Path -Path $lnkPath -Parent
+            if (-not (Test-Path -LiteralPath $parentDir)) {
+                New-Item -ItemType Directory -Path $parentDir -Force | Out-Null
+            }
+
+            $shortcut = $wsh.CreateShortcut($lnkPath)
+            $shortcut.TargetPath = 'wscript.exe'
+            $shortcut.Arguments = ('//B //NoLogo "{0}"' -f $launcherPath)
+            $shortcut.WorkingDirectory = $RootDir
+            $shortcut.Description = 'Add, edit, or remove folders synced by Kea Rclone Sync.'
+            $shortcut.IconLocation = (Join-Path $env:SystemRoot 'System32\shell32.dll') + ',4'
+            $shortcut.Save()
+            $created += $lnkPath
+        }
+    } finally {
+        [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($wsh)
+    }
+
+    return $created
+}
+
+function Remove-FolderManagerShortcuts {
+    param(
+        [string]$ShortcutName = 'Kea Rclone Sync - Manage Folders',
+        [string]$StartMenuDir = '',
+        [string]$DesktopDir = ''
+    )
+
+    $paths = Get-FolderManagerShortcutPaths -ShortcutName $ShortcutName -StartMenuDir $StartMenuDir -DesktopDir $DesktopDir
+    $removed = @()
+
+    foreach ($lnkPath in @($paths.StartMenu, $paths.Desktop)) {
+        if (Test-Path -LiteralPath $lnkPath) {
+            Remove-Item -LiteralPath $lnkPath -Force -ErrorAction SilentlyContinue
+            $removed += $lnkPath
+        }
+    }
+
+    return $removed
 }
 
 function Get-AppState {

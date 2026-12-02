@@ -5,6 +5,7 @@ A lightweight Windows background watcher that automatically syncs a configurable
 ## Features
 
 - **Starts with Windows**: Registers a silent per-user Scheduled Task (`KeaRcloneSync`) at logon via `run-hidden.vbs` (no console window flash, no administrator privileges required).
+- **Easy folder manager GUI**: Opens a native Windows popup during install to pick folders to back up (auto-suggesting `Backups/<User>/<FolderName>`) and installs Start Menu + Desktop shortcuts (`Kea Rclone Sync - Manage Folders`) to add, edit, toggle, or remove folders anytime without editing JSON.
 - **Idle-aware syncing**: Uses Windows `GetLastInputInfo` to start syncing only after the PC has been inactive for `idleMinutes` (default: 5 minutes).
 - **Pause on user return**: Optionally stops an active sync immediately when mouse/keyboard input resumes (`stopOnActivity: true`) or when a schedule window ends (`stopOutsideWindow: true`), then resumes on the next idle period.
 - **Overnight schedule support**:
@@ -26,35 +27,26 @@ A lightweight Windows background watcher that automatically syncs a configurable
    Set-Location .\kea-rclone-script
    powershell -ExecutionPolicy Bypass -File .\install.ps1
    ```
-   This installs into a user-writable folder outside OneDrive-synced locations, downloads `rclone.exe` into `.\bin\rclone.exe`, creates `config.json` from `config.example.json`, and registers the `KeaRcloneSync` Windows logon task pointing to this directory.
+   This downloads `rclone.exe` into `.\bin\rclone.exe`, creates `config.json`, registers the `KeaRcloneSync` Windows logon task, creates Start Menu and Desktop shortcuts, and opens the **Backup Folders** window.
 
-2. **Configure Google Drive in `rclone`**
-   ```powershell
-   .\bin\rclone.exe config
-   ```
-   Create a new remote named `gdrive` (or match `remoteName` in `config.json`) with storage type `drive` (Google Drive) and complete the OAuth browser login.
+2. **Connect Google Drive and choose your folders**
+   - In the **Backup Folders** window, click **Configure Remote...** (or run `.\bin\rclone.exe config`) to create a Google Drive remote named `gdrive`.
+   - Click **Add Folder...** to pick each local folder you want backed up. The destination defaults to `Backups/<User>/<FolderName>` and can be edited before adding.
+   - Click **Save & Start Sync** to save `config.json` and start the background watcher immediately.
 
-3. **Configure your folders**
-   Edit `config.json`, list your local/remote folder pairs, and set `"enabled": true` on each folder you want synced:
-   ```json
-   "folders": [
-     {
-       "local": "C:\\Users\\YourUser\\Documents",
-       "remote": "Backups/Documents",
-       "enabled": true,
-       "extraArgs": []
-     }
-   ]
-   ```
+   > **Note on `mode`**: The default mode is `"sync"`, which makes the Google Drive destination match the local folder (including deletions). Set `"mode": "copy"` in `config.json` if you only want to upload new/changed files without deleting anything on Google Drive.
 
-   > **Note on `mode`**: The default mode is `"sync"`, which makes the Google Drive destination match the local folder (including deletions). Set `"mode": "copy"` if you only want to upload new/changed files without deleting anything on Google Drive.
+3. **Manage folders anytime**
+   Open **Kea Rclone Sync - Manage Folders** from the Desktop or Start Menu (or run `.\manage-folders.ps1`) to add, edit, enable/disable, or remove folders. The running watcher picks up saved changes automatically on its next poll.
 
-4. **Start the background task**
-   ```powershell
-   Start-ScheduledTask -TaskName 'KeaRcloneSync'
-   ```
+   *(For headless/scripted installs, run `.\install.ps1 -NoGui`.)*
 
 ## Useful Commands
+
+Open the folder manager GUI:
+```powershell
+powershell -STA -ExecutionPolicy Bypass -File .\manage-folders.ps1
+```
 
 Check current schedule window, idle time, and rclone status:
 ```powershell
