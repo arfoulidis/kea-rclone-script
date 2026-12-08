@@ -91,7 +91,7 @@ param(
         if ($null -ne $winget) {
             Write-Host 'Installing Git via winget...'
             try {
-                & $winget.Source install --id Git.Git -e --source winget --accept-package-agreements --accept-source-agreements --silent
+                & $winget.Source install --id Git.Git -e --source winget --accept-package-agreements --accept-source-agreements --silent | Out-Host
                 if ($LASTEXITCODE -eq 0) {
                     Update-SessionPath
                     $resolved = Resolve-GitExe
