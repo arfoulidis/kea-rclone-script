@@ -60,6 +60,27 @@ try {
 
 $rcloneExe = Resolve-RclonePath -RootDir $RootDir -ConfiguredPath $config.rclonePath
 
+function Show-UiException {
+    param(
+        [Parameter(Mandatory = $true)]
+        $ErrorRecord,
+
+        [string]$Action = 'perform this action'
+    )
+
+    $line = if ($null -ne $ErrorRecord.InvocationInfo) { $ErrorRecord.InvocationInfo.ScriptLineNumber } else { '?' }
+    $msg = "Failed to ${Action} (line ${line}):`n$($ErrorRecord.Exception.Message)"
+    if (-not [string]::IsNullOrWhiteSpace($ErrorRecord.ScriptStackTrace)) {
+        $msg += "`n`n$($ErrorRecord.ScriptStackTrace)"
+    }
+    [System.Windows.Forms.MessageBox]::Show(
+        $msg,
+        'Kea Rclone Sync - Error',
+        [System.Windows.Forms.MessageBoxButtons]::OK,
+        [System.Windows.Forms.MessageBoxIcon]::Error
+    ) | Out-Null
+}
+
 function Show-LocalFolderPicker {
     param(
         [string]$InitialPath = '',
@@ -174,7 +195,7 @@ function Show-FolderEditDialog {
     }
 
     $updatePreview = {
-        $cleanRemote = $txtRemote.Text.Trim().TrimStart('/')
+        $cleanRemote = ([string]$txtRemote.Text).Trim().TrimStart('/')
         $prefix = "${RemoteName}:"
         if ($cleanRemote.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) {
             $cleanRemote = $cleanRemote.Substring($prefix.Length).TrimStart('/')
@@ -186,79 +207,88 @@ function Show-FolderEditDialog {
     $txtRemote.Add_TextChanged($updatePreview)
 
     $btnBrowse.Add_Click({
-        $picked = Show-LocalFolderPicker -InitialPath $txtLocal.Text.Trim()
-        if ($picked) {
-            $oldAuto = $state.LastAutoRemote
-            $newAuto = Get-DefaultRemoteFolderPath -LocalPath $picked
-            $txtLocal.Text = $picked
-            if ([string]::IsNullOrWhiteSpace($txtRemote.Text) -or $txtRemote.Text.Trim() -ieq $oldAuto) {
-                $txtRemote.Text = $newAuto
+        try {
+            $picked = Show-LocalFolderPicker -InitialPath ([string]$txtLocal.Text).Trim()
+            if ($picked) {
+                $oldAuto = $state.LastAutoRemote
+                $newAuto = Get-DefaultRemoteFolderPath -LocalPath $picked
+                $txtLocal.Text = $picked
+                if ([string]::IsNullOrWhiteSpace($txtRemote.Text) -or ([string]$txtRemote.Text).Trim() -ieq $oldAuto) {
+                    $txtRemote.Text = $newAuto
+                }
+                $state.LastAutoRemote = $newAuto
             }
-            $state.LastAutoRemote = $newAuto
+        } catch {
+            Show-UiException -ErrorRecord $_ -Action 'browse for folder'
         }
     })
 
     $btnOk.Add_Click({
-        $localVal = $txtLocal.Text.Trim()
-        $remoteVal = $txtRemote.Text.Trim().TrimStart('/')
-        $prefix = "${RemoteName}:"
-        if ($remoteVal.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) {
-            $remoteVal = $remoteVal.Substring($prefix.Length).TrimStart('/')
-        }
+        try {
+            $localVal = ([string]$txtLocal.Text).Trim()
+            $remoteVal = ([string]$txtRemote.Text).Trim().TrimStart('/')
+            $prefix = "${RemoteName}:"
+            if ($remoteVal.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+                $remoteVal = $remoteVal.Substring($prefix.Length).TrimStart('/')
+            }
 
-        if ([string]::IsNullOrWhiteSpace($localVal)) {
-            [System.Windows.Forms.MessageBox]::Show(
-                'Please select or enter a local folder path.',
-                'Missing Local Folder',
-                [System.Windows.Forms.MessageBoxButtons]::OK,
-                [System.Windows.Forms.MessageBoxIcon]::Warning
-            ) | Out-Null
-            return
-        }
-
-        if ([string]::IsNullOrWhiteSpace($remoteVal)) {
-            [System.Windows.Forms.MessageBox]::Show(
-                'Please enter a Google Drive destination path (for example: Backups/User/Documents).',
-                'Missing Google Drive Path',
-                [System.Windows.Forms.MessageBoxButtons]::OK,
-                [System.Windows.Forms.MessageBoxIcon]::Warning
-            ) | Out-Null
-            return
-        }
-
-        $normalizedLocal = $localVal.TrimEnd('\', '/')
-        foreach ($existing in @($ExistingLocalPaths)) {
-            if ($existing.TrimEnd('\', '/') -ieq $normalizedLocal) {
+            if ([string]::IsNullOrWhiteSpace($localVal)) {
                 [System.Windows.Forms.MessageBox]::Show(
-                    "This local folder is already in the list:`n$localVal",
-                    'Duplicate Folder',
+                    'Please select or enter a local folder path.',
+                    'Missing Local Folder',
                     [System.Windows.Forms.MessageBoxButtons]::OK,
                     [System.Windows.Forms.MessageBoxIcon]::Warning
                 ) | Out-Null
                 return
             }
-        }
 
-        if (-not (Test-Path -LiteralPath $localVal -PathType Container)) {
-            $ans = [System.Windows.Forms.MessageBox]::Show(
-                "Local folder does not currently exist:`n$localVal`n`nAdd it anyway? (The watcher will skip it until it exists.)",
-                'Folder Not Found',
-                [System.Windows.Forms.MessageBoxButtons]::YesNo,
-                [System.Windows.Forms.MessageBoxIcon]::Warning
-            )
-            if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) {
+            if ([string]::IsNullOrWhiteSpace($remoteVal)) {
+                [System.Windows.Forms.MessageBox]::Show(
+                    'Please enter a Google Drive destination path (for example: Backups/User/Documents).',
+                    'Missing Google Drive Path',
+                    [System.Windows.Forms.MessageBoxButtons]::OK,
+                    [System.Windows.Forms.MessageBoxIcon]::Warning
+                ) | Out-Null
                 return
             }
-        }
 
-        $state.Result = [PSCustomObject]@{
-            local     = $localVal
-            remote    = $remoteVal
-            enabled   = [bool]$chkEnabled.Checked
-            extraArgs = [object[]]@($ExtraArgs)
+            $normalizedLocal = $localVal.TrimEnd('\', '/')
+            foreach ($existing in @($ExistingLocalPaths)) {
+                if ($null -eq $existing) { continue }
+                if (([string]$existing).TrimEnd('\', '/') -ieq $normalizedLocal) {
+                    [System.Windows.Forms.MessageBox]::Show(
+                        "This local folder is already in the list:`n$localVal",
+                        'Duplicate Folder',
+                        [System.Windows.Forms.MessageBoxButtons]::OK,
+                        [System.Windows.Forms.MessageBoxIcon]::Warning
+                    ) | Out-Null
+                    return
+                }
+            }
+
+            if (-not (Test-Path -LiteralPath $localVal -PathType Container)) {
+                $ans = [System.Windows.Forms.MessageBox]::Show(
+                    "Local folder does not currently exist:`n$localVal`n`nAdd it anyway? (The watcher will skip it until it exists.)",
+                    'Folder Not Found',
+                    [System.Windows.Forms.MessageBoxButtons]::YesNo,
+                    [System.Windows.Forms.MessageBoxIcon]::Warning
+                )
+                if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) {
+                    return
+                }
+            }
+
+            $state.Result = [PSCustomObject]@{
+                local     = $localVal
+                remote    = $remoteVal
+                enabled   = [bool]$chkEnabled.Checked
+                extraArgs = [object[]]@($ExtraArgs)
+            }
+            $dlg.DialogResult = [System.Windows.Forms.DialogResult]::OK
+            $dlg.Close()
+        } catch {
+            Show-UiException -ErrorRecord $_ -Action 'save folder entry'
         }
-        $dlg.DialogResult = [System.Windows.Forms.DialogResult]::OK
-        $dlg.Close()
     })
 
     try {
@@ -423,33 +453,39 @@ $getExistingLocalPaths = {
         if ($null -ne $excludeItem -and [object]::ReferenceEquals($it, $excludeItem)) {
             continue
         }
-        $paths += [string]$it.Tag.local
+        if ($null -ne $it.Tag -and $null -ne $it.Tag.local) {
+            $paths += [string]$it.Tag.local
+        }
     }
     return $paths
 }
 
 $editSelectedItem = {
-    if ($listView.SelectedItems.Count -eq 0) {
-        return
-    }
-    $item = $listView.SelectedItems[0]
-    $folderObj = $item.Tag
-    $others = & $getExistingLocalPaths $item
-    $updated = Show-FolderEditDialog `
-        -Title 'Edit Backup Folder' `
-        -RemoteName $config.remoteName `
-        -Owner $form `
-        -LocalPath $folderObj.local `
-        -RemotePath $folderObj.remote `
-        -Enabled ([bool]$item.Checked) `
-        -ExtraArgs $folderObj.extraArgs `
-        -ExistingLocalPaths $others
+    try {
+        if ($listView.SelectedItems.Count -eq 0) {
+            return
+        }
+        $item = $listView.SelectedItems[0]
+        $folderObj = $item.Tag
+        $others = & $getExistingLocalPaths $item
+        $updated = Show-FolderEditDialog `
+            -Title 'Edit Backup Folder' `
+            -RemoteName $config.remoteName `
+            -Owner $form `
+            -LocalPath $folderObj.local `
+            -RemotePath $folderObj.remote `
+            -Enabled ([bool]$item.Checked) `
+            -ExtraArgs $folderObj.extraArgs `
+            -ExistingLocalPaths $others
 
-    if ($null -ne $updated) {
-        $item.Tag = $updated
-        $item.Checked = [bool]$updated.enabled
-        $item.SubItems[1].Text = $updated.local
-        $item.SubItems[2].Text = $updated.remote
+        if ($null -ne $updated) {
+            $item.Tag = $updated
+            $item.Checked = [bool]$updated.enabled
+            $item.SubItems[1].Text = $updated.local
+            $item.SubItems[2].Text = $updated.remote
+        }
+    } catch {
+        Show-UiException -ErrorRecord $_ -Action 'edit folder'
     }
 }
 
@@ -483,102 +519,101 @@ $listView.Add_ItemChecked({
 $listView.Add_DoubleClick($editSelectedItem)
 
 $btnConfigRemote.Add_Click({
-    if ([string]::IsNullOrWhiteSpace($rcloneExe) -or -not (Test-Path -LiteralPath $rcloneExe)) {
-        [System.Windows.Forms.MessageBox]::Show(
-            'rclone.exe was not found. Run install.ps1 first to download rclone.',
-            'rclone Not Found',
-            [System.Windows.Forms.MessageBoxButtons]::OK,
-            [System.Windows.Forms.MessageBoxIcon]::Warning
-        ) | Out-Null
-        return
-    }
-
-    $rcloneArgs = @('config')
-    if (-not [string]::IsNullOrWhiteSpace($config.rcloneConfigPath)) {
-        $rcloneArgs += @('--config', $config.rcloneConfigPath)
-    }
-
     try {
+        if ([string]::IsNullOrWhiteSpace($rcloneExe) -or -not (Test-Path -LiteralPath $rcloneExe)) {
+            [System.Windows.Forms.MessageBox]::Show(
+                'rclone.exe was not found. Run install.ps1 first to download rclone.',
+                'rclone Not Found',
+                [System.Windows.Forms.MessageBoxButtons]::OK,
+                [System.Windows.Forms.MessageBoxIcon]::Warning
+            ) | Out-Null
+            return
+        }
+
+        $rcloneArgs = @('config')
+        if (-not [string]::IsNullOrWhiteSpace($config.rcloneConfigPath)) {
+            $rcloneArgs += @('--config', $config.rcloneConfigPath)
+        }
+
         Start-Process -FilePath $rcloneExe -ArgumentList $rcloneArgs -Wait
+        & $refreshRemoteStatus
     } catch {
-        [System.Windows.Forms.MessageBox]::Show(
-            "Failed to launch rclone config:`n$($_.Exception.Message)",
-            'Kea Rclone Sync',
-            [System.Windows.Forms.MessageBoxButtons]::OK,
-            [System.Windows.Forms.MessageBoxIcon]::Error
-        ) | Out-Null
+        Show-UiException -ErrorRecord $_ -Action 'configure rclone remote'
     }
-    & $refreshRemoteStatus
 })
 
 $btnAdd.Add_Click({
-    $picked = Show-LocalFolderPicker
-    if (-not $picked) {
-        return
-    }
+    try {
+        $picked = Show-LocalFolderPicker
+        if (-not $picked) {
+            return
+        }
 
-    $defaultRemote = Get-DefaultRemoteFolderPath -LocalPath $picked
-    $others = & $getExistingLocalPaths $null
-    $added = Show-FolderEditDialog `
-        -Title 'Add Backup Folder' `
-        -RemoteName $config.remoteName `
-        -Owner $form `
-        -LocalPath $picked `
-        -RemotePath $defaultRemote `
-        -Enabled $true `
-        -ExistingLocalPaths $others
+        $defaultRemote = Get-DefaultRemoteFolderPath -LocalPath $picked
+        $others = & $getExistingLocalPaths $null
+        $added = Show-FolderEditDialog `
+            -Title 'Add Backup Folder' `
+            -RemoteName $config.remoteName `
+            -Owner $form `
+            -LocalPath $picked `
+            -RemotePath $defaultRemote `
+            -Enabled $true `
+            -ExistingLocalPaths $others
 
-    if ($null -ne $added) {
-        & $addListViewRow $added
+        if ($null -ne $added) {
+            & $addListViewRow $added
+        }
+    } catch {
+        Show-UiException -ErrorRecord $_ -Action 'add backup folder'
     }
 })
 
 $btnEdit.Add_Click($editSelectedItem)
 
 $btnRemove.Add_Click({
-    if ($listView.SelectedItems.Count -eq 0) {
-        return
+    try {
+        if ($listView.SelectedItems.Count -eq 0) {
+            return
+        }
+        $item = $listView.SelectedItems[0]
+        $listView.Items.Remove($item)
+        & $updateSelectionButtons
+    } catch {
+        Show-UiException -ErrorRecord $_ -Action 'remove folder'
     }
-    $item = $listView.SelectedItems[0]
-    $listView.Items.Remove($item)
-    & $updateSelectionButtons
 })
 
 $btnSave.Add_Click({
-    $foldersToSave = @()
-    $enabledCount = 0
-    foreach ($item in $listView.Items) {
-        $f = $item.Tag
-        $f.enabled = [bool]$item.Checked
-        if ($f.enabled) {
-            $enabledCount++
-        }
-        $foldersToSave += $f
-    }
-
-    if ($enabledCount -eq 0) {
-        $ans = [System.Windows.Forms.MessageBox]::Show(
-            'No enabled backup folders are configured. Save anyway?',
-            'No Folders Enabled',
-            [System.Windows.Forms.MessageBoxButtons]::YesNo,
-            [System.Windows.Forms.MessageBoxIcon]::Question
-        )
-        if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) {
-            return
-        }
-    }
-
     try {
+        $foldersToSave = @()
+        $enabledCount = 0
+        foreach ($item in $listView.Items) {
+            $f = $item.Tag
+            if ($null -eq $f) { continue }
+            $f.enabled = [bool]$item.Checked
+            if ($f.enabled) {
+                $enabledCount++
+            }
+            $foldersToSave += $f
+        }
+
+        if ($enabledCount -eq 0) {
+            $ans = [System.Windows.Forms.MessageBox]::Show(
+                'No enabled backup folders are configured. Save anyway?',
+                'No Folders Enabled',
+                [System.Windows.Forms.MessageBoxButtons]::YesNo,
+                [System.Windows.Forms.MessageBoxIcon]::Question
+            )
+            if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) {
+                return
+            }
+        }
+
         Save-AppConfigFolders -ConfigPath $ConfigPath -Folders $foldersToSave
         $form.DialogResult = [System.Windows.Forms.DialogResult]::OK
         $form.Close()
     } catch {
-        [System.Windows.Forms.MessageBox]::Show(
-            "Failed to save config.json:`n$($_.Exception.Message)",
-            'Save Error',
-            [System.Windows.Forms.MessageBoxButtons]::OK,
-            [System.Windows.Forms.MessageBoxIcon]::Error
-        ) | Out-Null
+        Show-UiException -ErrorRecord $_ -Action 'save config.json'
     }
 })
 
