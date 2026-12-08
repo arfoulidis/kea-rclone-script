@@ -19,7 +19,17 @@ A lightweight Windows background watcher that automatically syncs a configurable
 
 ## Quick Start
 
-1. **Clone into a permanent folder and run the installer**
+1. **One-step install (installs Git if missing, clones the repo, and opens the setup dialog)**
+   ```powershell
+   irm https://raw.githubusercontent.com/arfoulidis/kea-rclone-script/main/setup.ps1 | iex
+   ```
+
+   Or download and run `setup.ps1` directly:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\setup.ps1
+   ```
+
+   **Manual install / update**
    ```powershell
    New-Item -ItemType Directory -Path "$env:USERPROFILE\Apps" -Force | Out-Null
    Set-Location "$env:USERPROFILE\Apps"
@@ -27,7 +37,15 @@ A lightweight Windows background watcher that automatically syncs a configurable
    Set-Location .\kea-rclone-script
    powershell -ExecutionPolicy Bypass -File .\install.ps1
    ```
-   This downloads `rclone.exe` into `.\bin\rclone.exe`, creates `config.json`, registers the `KeaRcloneSync` Windows logon task, creates Start Menu and Desktop shortcuts, and opens the **Backup Folders** window.
+
+   **Update**
+   ```powershell
+   Set-Location "$env:USERPROFILE\Apps\kea-rclone-script"
+   git pull --ff-only
+   powershell -ExecutionPolicy Bypass -File .\install.ps1
+   ```
+
+   This installs Git (if needed), downloads `rclone.exe` into `.\bin\rclone.exe`, creates `config.json`, registers the `KeaRcloneSync` Windows logon task, creates Start Menu and Desktop shortcuts, and opens the **Backup Folders** window.
 
 2. **Connect Google Drive and choose your folders**
    - In the **Backup Folders** window, click **Configure Remote...** (or run `.\bin\rclone.exe config`) to create a Google Drive remote named `gdrive`.
